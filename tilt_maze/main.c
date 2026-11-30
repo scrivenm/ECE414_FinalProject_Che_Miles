@@ -57,6 +57,28 @@ static bool rects_overlap(int x1, int y1, int w1, int h1,
            y1 < y2 + h2 && y1 + h1 > y2;
 }
 
+static bool wall_blocked(int x, int y, int w, int h,
+                         int start_x, int start_y, int start_w, int start_h,
+                         int placed_count) {
+    const int pad = 16;
+
+    if (rects_overlap(x, y, w, h, start_x, start_y, start_w, start_h)) {
+        return true;
+    }
+    if (rects_overlap(x, y, w, h,
+                      goal_x - 8, goal_y - 8, GOAL_SIZE + 16, GOAL_SIZE + 16)) {
+        return true;
+    }
+    for (int i = 0; i < placed_count; i++) {
+        Wall *p = &maze_walls[4 + i];
+        if (rects_overlap(x - pad, y - pad, w + 2 * pad, h + 2 * pad,
+                          p->x, p->y, p->w, p->h)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void generate_maze() {
     maze_walls[0] = (Wall){0, 0, SCREEN_WIDTH, BORDER_THICK};
     maze_walls[1] = (Wall){0, 0, BORDER_THICK, SCREEN_HEIGHT};
@@ -74,33 +96,69 @@ static void generate_maze() {
         goal_y = SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 8;
     }
 
-    for (int i = 0; i < NUM_INNER_WALLS; i++) {
-        int x = BORDER_THICK, y = BORDER_THICK, w = 10, h = 10;
-        bool placed = false;
+    const int zone_cols = 3;
+    const int zone_rows = 3;
+    const int zone_count = zone_cols * zone_rows;
+    const int play_x = BORDER_THICK + 6;
+    const int play_y = 40;
+    const int play_w = SCREEN_WIDTH - BORDER_THICK - play_x - 6;
+    const int play_h = SCREEN_HEIGHT - BORDER_THICK - play_y - 6;
+    const int zone_w = play_w / zone_cols;
+    const int zone_h = play_h / zone_rows;
+    const int inset = 10;
 
-        for (int attempt = 0; attempt < 40 && !placed; attempt++) {
-            if (rand() & 1) {
-                w = irand(40, 140);
-                h = BORDER_THICK;
-                x = irand(BORDER_THICK, SCREEN_WIDTH - BORDER_THICK - w);
-                y = irand(40, SCREEN_HEIGHT - BORDER_THICK - h);
-            } else {
-                w = BORDER_THICK;
-                h = irand(40, 140);
-                x = irand(BORDER_THICK, SCREEN_WIDTH - BORDER_THICK - w);
-                y = irand(40, SCREEN_HEIGHT - BORDER_THICK - h);
-            }
+    int zones[9];
+    for (int i = 0; i < zone_count; i++) {
+        zones[i] = i;
+    }
+    for (int i = zone_count - 1; i > 0; i--) {
+        int j = irand(0, i);
+        int tmp = zones[i];
+        zones[i] = zones[j];
+        zones[j] = tmp;
+    }
 
-            if (rects_overlap(x, y, w, h, start_x, start_y, start_w, start_h)) {
-                continue;
-            }
-            if (rects_overlap(x, y, w, h, goal_x - 6, goal_y - 6, GOAL_SIZE + 12, GOAL_SIZE + 12)) {
-                continue;
-            }
-            placed = true;
+    int placed = 0;
+    for (int z = 0; z < zone_count && placed < NUM_INNER_WALLS; z++) {
+        int col = zones[z] % zone_cols;
+        int row = zones[z] / zone_cols;
+        int zx = play_x + col * zone_w + inset;
+        int zy = play_y + row * zone_h + inset;
+        int zw = zone_w - 2 * inset;
+        int zh = zone_h - 2 * inset;
+        if (zw < 20 || zh < 20) {
+            continue;
         }
 
-        maze_walls[4 + i] = (Wall){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+        int x = zx, y = zy, w = 10, h = 10;
+        bool ok = false;
+        for (int attempt = 0; attempt < 25 && !ok; attempt++) {
+            if (rand() & 1) {
+                h = BORDER_THICK;
+                w = irand(28, zw);
+                x = irand(zx, zx + zw - w);
+                y = irand(zy, zy + zh - h);
+            } else {
+                w = BORDER_THICK;
+                h = irand(28, zh);
+                x = irand(zx, zx + zw - w);
+                y = irand(zy, zy + zh - h);
+            }
+
+            if (!wall_blocked(x, y, w, h, start_x, start_y, start_w, start_h, placed)) {
+                ok = true;
+            }
+        }
+
+        if (ok) {
+            maze_walls[4 + placed] = (Wall){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+            placed++;
+        }
+    }
+
+    while (placed < NUM_INNER_WALLS) {
+        maze_walls[4 + placed] = (Wall){0, 0, 0, 0};
+        placed++;
     }
 }
 
