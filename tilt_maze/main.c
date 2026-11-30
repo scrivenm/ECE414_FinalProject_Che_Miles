@@ -19,7 +19,9 @@ enum GameState {
 #define BALL_RADIUS   6
 #define BORDER_THICK  10
 #define GOAL_SIZE     30
-#define NUM_INNER_WALLS 5
+#define NUM_GATES     4
+#define GAP_WIDTH     40
+#define NUM_INNER_WALLS (NUM_GATES * 2)
 #define NUM_WALLS     (4 + NUM_INNER_WALLS)
 
 // MPU6050
@@ -51,105 +53,53 @@ static int irand(int min, int max) {
     return min + (rand() % (max - min + 1));
 }
 
-static bool rects_overlap(int x1, int y1, int w1, int h1,
-                          int x2, int y2, int w2, int h2) {
-    return x1 < x2 + w2 && x1 + w1 > x2 &&
-           y1 < y2 + h2 && y1 + h1 > y2;
-}
-
-static bool hits_keepout(int x, int y, int w, int h,
-                         int start_x, int start_y, int start_w, int start_h) {
-    if (rects_overlap(x, y, w, h, start_x, start_y, start_w, start_h)) {
-        return true;
-    }
-    return rects_overlap(x, y, w, h,
-                         goal_x - 6, goal_y - 6, GOAL_SIZE + 12, GOAL_SIZE + 12);
-}
-
 static void generate_maze() {
     maze_walls[0] = (Wall){0, 0, SCREEN_WIDTH, BORDER_THICK};
     maze_walls[1] = (Wall){0, 0, BORDER_THICK, SCREEN_HEIGHT};
     maze_walls[2] = (Wall){SCREEN_WIDTH - BORDER_THICK, 0, BORDER_THICK, SCREEN_HEIGHT};
     maze_walls[3] = (Wall){0, SCREEN_HEIGHT - BORDER_THICK, SCREEN_WIDTH, BORDER_THICK};
 
-    // keep the spawn corner open
-    const int start_x = 10, start_y = 10, start_w = 50, start_h = 50;
-
-    goal_x = irand(BORDER_THICK + 8, SCREEN_WIDTH - BORDER_THICK - GOAL_SIZE - 8);
-    goal_y = irand(140, SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 8);
-    if (rects_overlap(goal_x - 8, goal_y - 8, GOAL_SIZE + 16, GOAL_SIZE + 16,
-                      start_x, start_y, start_w, start_h)) {
-        goal_x = SCREEN_WIDTH - BORDER_THICK - GOAL_SIZE - 8;
-        goal_y = SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 8;
-    }
-
     const int play_x = BORDER_THICK;
-    const int play_w = SCREEN_WIDTH - 2 * BORDER_THICK;
-    const int gap = 54;
+    const int play_right = SCREEN_WIDTH - BORDER_THICK;
+    const int y_first = 72;
+    const int y_last = SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 24;
     int placed = 0;
 
-    int ys[3] = {
-        irand(70, 100),
-        irand(145, 180),
-        irand(220, 255)
-    };
-
-    for (int i = 0; i < 3; i++) {
-        int y = ys[i];
-        int h = BORDER_THICK;
-        int w = play_w - gap;
-        int x;
-        bool open_left = (i % 2 == 0);
-
-        if (hits_keepout(play_x, y, w, h, start_x, start_y, start_w, start_h)) {
-            open_left = true;
-        }
-        if (hits_keepout(play_x + gap, y, w, h, start_x, start_y, start_w, start_h) &&
-            !hits_keepout(play_x, y, w, h, start_x, start_y, start_w, start_h)) {
-            open_left = false;
+    for (int i = 0; i < NUM_GATES; i++) {
+        int y = y_first;
+        if (NUM_GATES > 1) {
+            y = y_first + i * (y_last - y_first) / (NUM_GATES - 1);
         }
 
-        x = open_left ? (play_x + gap) : play_x;
-        maze_walls[4 + placed] = (Wall){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+        int gap_min = play_x;
+        int gap_max = play_right - GAP_WIDTH;
+        int gap_x;
+        if (i % 2 == 0) {
+            gap_x = irand(gap_min, gap_min + 36);
+        } else {
+            gap_x = irand(gap_max - 36, gap_max);
+        }
+
+        int left_w = gap_x - play_x;
+        if (left_w > 2) {
+            maze_walls[4 + placed] = (Wall){(int16_t)play_x, (int16_t)y, (int16_t)left_w, BORDER_THICK};
+        } else {
+            maze_walls[4 + placed] = (Wall){0, 0, 0, 0};
+        }
+        placed++;
+
+        int right_x = gap_x + GAP_WIDTH;
+        int right_w = play_right - right_x;
+        if (right_w > 2) {
+            maze_walls[4 + placed] = (Wall){(int16_t)right_x, (int16_t)y, (int16_t)right_w, BORDER_THICK};
+        } else {
+            maze_walls[4 + placed] = (Wall){0, 0, 0, 0};
+        }
         placed++;
     }
 
-    int xs[2] = {
-        irand(55, 95),
-        irand(140, 185)
-    };
-
-    for (int i = 0; i < 2 && placed < NUM_INNER_WALLS; i++) {
-        int x = xs[i];
-        int w = BORDER_THICK;
-        int h = irand(170, 230);
-        int y_max = SCREEN_HEIGHT - BORDER_THICK - h;
-        int y = irand(BORDER_THICK + 16, y_max);
-        bool ok = false;
-
-        for (int attempt = 0; attempt < 20 && !ok; attempt++) {
-            h = irand(170, 230);
-            y_max = SCREEN_HEIGHT - BORDER_THICK - h;
-            if (y_max < BORDER_THICK + 16) {
-                h = SCREEN_HEIGHT - 2 * BORDER_THICK - 20;
-                y_max = BORDER_THICK + 16;
-            }
-            y = irand(BORDER_THICK + 16, y_max);
-            if (!hits_keepout(x, y, w, h, start_x, start_y, start_w, start_h)) {
-                ok = true;
-            }
-        }
-
-        if (ok) {
-            maze_walls[4 + placed] = (Wall){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
-            placed++;
-        }
-    }
-
-    while (placed < NUM_INNER_WALLS) {
-        maze_walls[4 + placed] = (Wall){0, 0, 0, 0};
-        placed++;
-    }
+    goal_x = irand(play_x + 4, play_right - GOAL_SIZE - 4);
+    goal_y = y_last + BORDER_THICK + 8;
 }
 
 // draw the wall and maze
