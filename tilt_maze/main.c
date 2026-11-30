@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include "pico/stdlib.h"
 #include "hardware/i2c.h"
@@ -16,6 +17,10 @@ enum GameState {
 #define SCREEN_WIDTH  240
 #define SCREEN_HEIGHT 320
 #define BALL_RADIUS   6
+#define BORDER_THICK  10
+#define GOAL_SIZE     30
+#define NUM_INNER_WALLS 5
+#define NUM_WALLS     (4 + NUM_INNER_WALLS)
 
 // MPU6050
 #define MPU_ADDR 0x68
@@ -35,17 +40,69 @@ static int16_t prev_y = 30;
 typedef struct {
     int16_t x, y, w, h; } Wall;
 
-// maze map def
-static const Wall maze_walls[] = {
-    {0, 0, 240, 10},   // top
-    {0, 0, 10, 320},   // left
-    {230, 0, 10, 320}, // right
-    {0, 310, 240, 10}, // down
-    {40, 50, 150, 10}, // inner wall
-    {40, 120, 10, 140},// inner wall
-    {110, 120, 90, 10} // inner wall
-};
-#define NUM_WALLS (sizeof(maze_walls) / sizeof(Wall))
+static Wall maze_walls[NUM_WALLS];
+static int16_t goal_x = 190;
+static int16_t goal_y = 270;
+
+static int irand(int min, int max) {
+    if (max <= min) {
+        return min;
+    }
+    return min + (rand() % (max - min + 1));
+}
+
+static bool rects_overlap(int x1, int y1, int w1, int h1,
+                          int x2, int y2, int w2, int h2) {
+    return x1 < x2 + w2 && x1 + w1 > x2 &&
+           y1 < y2 + h2 && y1 + h1 > y2;
+}
+
+static void generate_maze() {
+    maze_walls[0] = (Wall){0, 0, SCREEN_WIDTH, BORDER_THICK};
+    maze_walls[1] = (Wall){0, 0, BORDER_THICK, SCREEN_HEIGHT};
+    maze_walls[2] = (Wall){SCREEN_WIDTH - BORDER_THICK, 0, BORDER_THICK, SCREEN_HEIGHT};
+    maze_walls[3] = (Wall){0, SCREEN_HEIGHT - BORDER_THICK, SCREEN_WIDTH, BORDER_THICK};
+
+    // keep the spawn corner open
+    const int start_x = 10, start_y = 10, start_w = 50, start_h = 50;
+
+    goal_x = irand(BORDER_THICK + 8, SCREEN_WIDTH - BORDER_THICK - GOAL_SIZE - 8);
+    goal_y = irand(140, SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 8);
+    if (rects_overlap(goal_x - 8, goal_y - 8, GOAL_SIZE + 16, GOAL_SIZE + 16,
+                      start_x, start_y, start_w, start_h)) {
+        goal_x = SCREEN_WIDTH - BORDER_THICK - GOAL_SIZE - 8;
+        goal_y = SCREEN_HEIGHT - BORDER_THICK - GOAL_SIZE - 8;
+    }
+
+    for (int i = 0; i < NUM_INNER_WALLS; i++) {
+        int x = BORDER_THICK, y = BORDER_THICK, w = 10, h = 10;
+        bool placed = false;
+
+        for (int attempt = 0; attempt < 40 && !placed; attempt++) {
+            if (rand() & 1) {
+                w = irand(40, 140);
+                h = BORDER_THICK;
+                x = irand(BORDER_THICK, SCREEN_WIDTH - BORDER_THICK - w);
+                y = irand(40, SCREEN_HEIGHT - BORDER_THICK - h);
+            } else {
+                w = BORDER_THICK;
+                h = irand(40, 140);
+                x = irand(BORDER_THICK, SCREEN_WIDTH - BORDER_THICK - w);
+                y = irand(40, SCREEN_HEIGHT - BORDER_THICK - h);
+            }
+
+            if (rects_overlap(x, y, w, h, start_x, start_y, start_w, start_h)) {
+                continue;
+            }
+            if (rects_overlap(x, y, w, h, goal_x - 6, goal_y - 6, GOAL_SIZE + 12, GOAL_SIZE + 12)) {
+                continue;
+            }
+            placed = true;
+        }
+
+        maze_walls[4 + i] = (Wall){(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+    }
+}
 
 // draw the wall and maze
 void draw_maze_screen() {
@@ -57,7 +114,7 @@ void draw_maze_screen() {
     }
     
     // the final place need to go
-    tft_fillRect(190, 270, 30, 30, ILI9340_GREEN);
+    tft_fillRect(goal_x, goal_y, GOAL_SIZE, GOAL_SIZE, ILI9340_GREEN);
 }
 
 // collision detection of the ball
@@ -77,6 +134,7 @@ void maze_game_tick(float ax, float ay) {
 
     switch (GameState) {
         case GAME_INIT:
+            generate_maze();
             draw_maze_screen();
             ball_x = 25.0f;
             ball_y = 25.0f;
@@ -110,7 +168,8 @@ void maze_game_tick(float ax, float ay) {
             }
 
             // finish game setting
-            if (ball_x >= 190 && ball_x <= 220 && ball_y >= 270 && ball_y <= 300) {
+            if (ball_x >= goal_x && ball_x <= goal_x + GOAL_SIZE &&
+                ball_y >= goal_y && ball_y <= goal_y + GOAL_SIZE) {
                 GameState = GAME_WIN;
             }
             break;
@@ -152,6 +211,7 @@ void render_ball() {
 int main() {
     stdio_init_all();
     sleep_ms(1500);
+    srand((unsigned)time_us_32());
 
     // initialize the screen
     ts_lcd_init();
